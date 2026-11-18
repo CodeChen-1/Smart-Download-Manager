@@ -1,19 +1,35 @@
-## Getting Started
+# Smart Download Manager
 
-Welcome to the VS Code Java world. Here is a guideline to help you get started to write Java code in Visual Studio Code.
+A Java learning project for building a command-line download manager while learning concurrency step by step.
 
-## Folder Structure
+## Current state
 
-The workspace contains two folders by default, where:
+This is the project scaffold. The entry point currently prints a ready message; file downloading is not implemented yet.
 
-- `src`: the folder to maintain sources
-- `lib`: the folder to maintain dependencies
+## Learning path
 
-Meanwhile, the compiled output files will be generated in the `bin` folder by default.
+1. Model and validate a download request (source URI and destination path).
+2. Implement one download using Java's HTTP client and stream data to disk.
+3. Run several downloads with a bounded `ExecutorService` thread pool.
+4. Track progress, completion, failure, and cancellation safely across threads.
+5. Add practical features such as retry rules and resuming partial downloads.
 
-> If you want to customize the folder structure, open `.vscode/settings.json` and update the related settings there.
+## Project layout
 
-## Dependency Management
+- `src/main/java/com/smartdownloadmanager/` — application source
+- `src/test/java/` — focused tests as features are added
+- `pom.xml` — Maven build and Java release settings
 
-The `JAVA PROJECTS` view allows you to manage your dependencies. More details can be found [here](https://github.com/microsoft/vscode-java-dependency#manage-dependencies).
-# Smart-Download-Manager
+The project has no third-party dependencies at this stage.
+
+## Requirements
+
+- JDK 17 or newer
+- Apache Maven
+
+## Build and run
+
+```powershell
+mvn compile
+java -cp target/classes com.smartdownloadmanager.App
+```
