@@ -35,7 +35,7 @@ public class FileDownloader {
         HttpResponse.BodyHandlers.ofInputStream()
         );
 
-        int statusCode = response.statusCode()
+        int statusCode = response.statusCode();
         if (statusCode < 200 || statusCode >= 300){
             response.body().close();
             throw new IOException("Download failed with HTTP status " + statusCode);
@@ -52,6 +52,5 @@ public class FileDownloader {
             }
         }
         return totalBytes;
-        return 0L;
     }
 }
