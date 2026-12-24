@@ -4,7 +4,14 @@ A Java learning project for building a command-line download manager while learn
 
 ## Current state
 
-This is the project scaffold. The entry point currently prints a ready message; file downloading is not implemented yet.
+Milestones 1 through 5 are implemented with no third-party dependencies:
+
+- **Request & batch validation** — validates source URIs and destination paths (`DownloadRequest`) and rejects duplicate destination paths within a batch.
+- **Bounded concurrency** — runs downloads concurrently using a fixed-size `ExecutorService` thread pool (`DownloadManager`, up to 3 concurrent workers in the CLI).
+- **Live progress & cancellation** — tracks `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, and `CANCELLED` states safely across threads, prints progress updates, and cancels active downloads on `Ctrl+C` via a shutdown hook.
+- **Resumable partial downloads** — stores `.part` and `.part.meta` files and resumes with `Range` / `If-Range`, validating strong `ETag` or `Last-Modified` validators and `Content-Range` responses before appending.
+- **Exponential retry backoff** — retries transient I/O errors and HTTP `408`, `429`, and `5xx` responses using `RetryPolicy` (default: 3 retries, 250 ms initial delay, 2.0x backoff multiplier).
+- **CLI retry override** — supports an optional leading `--retries <n>` flag (`0` disables retries).
 
 ## Learning path
 
@@ -17,7 +24,7 @@ This is the project scaffold. The entry point currently prints a ready message; 
 ## Project layout
 
 - `src/main/java/com/smartdownloadmanager/` — application source
-- `src/test/java/` — focused tests as features are added
+- `src/test/java/com/smartdownloadmanager/` — zero-dependency repeatable tests (including `AppCliTest.java`)
 - `pom.xml` — Maven build and Java release settings
 
 The project has no third-party dependencies at this stage.
@@ -25,11 +32,47 @@ The project has no third-party dependencies at this stage.
 ## Requirements
 
 - JDK 17 or newer
-- Apache Maven
+- Apache Maven (optional; `javac`/`java` commands are provided below)
 
-## Build and run
+## Build, run, and test
+
+Compile main sources with `javac` (PowerShell-safe explicit file list):
+
+```powershell
+javac -d target/classes `
+  src/main/java/com/smartdownloadmanager/App.java `
+  src/main/java/com/smartdownloadmanager/DownloadManager.java `
+  src/main/java/com/smartdownloadmanager/DownloadProgress.java `
+  src/main/java/com/smartdownloadmanager/DownloadRequest.java `
+  src/main/java/com/smartdownloadmanager/DownloadResult.java `
+  src/main/java/com/smartdownloadmanager/DownloadStatus.java `
+  src/main/java/com/smartdownloadmanager/FileDownloader.java `
+  src/main/java/com/smartdownloadmanager/RetryPolicy.java
+```
+
+Or compile with Maven:
 
 ```powershell
 mvn compile
-java -cp target/classes com.smartdownloadmanager.App
+```
+
+Run the CLI (optionally overriding retry count with leading `--retries <n>`):
+
+```powershell
+java -cp target/classes com.smartdownloadmanager.App [--retries <n>] <url1> <destination1> [<url2> <destination2> ...]
+```
+
+Examples:
+
+```powershell
+java -cp target/classes com.smartdownloadmanager.App https://example.com/a.bin a.bin https://example.com/b.bin b.bin
+java -cp target/classes com.smartdownloadmanager.App --retries 0 https://example.com/a.bin a.bin
+```
+
+Compile and run the zero-dependency CLI test (`AppCliTest`):
+
+```powershell
+javac -cp target/classes -d target/test-classes `
+  src/test/java/com/smartdownloadmanager/AppCliTest.java
+java -cp "target/classes;target/test-classes" com.smartdownloadmanager.AppCliTest
 ```

@@ -12,21 +12,51 @@ public final class App {
     }
 
     public static void main(String[] args) {
-        if (args.length < 2 || args.length % 2 != 0) {
-            System.err.println("Usage: java -cp target/classes com.smartdownloadmanager.App <url1> <destination1> [<url2> <destination2> ...]");
+        if (args.length == 0) {
+            printUsage();
+            return;
+        }
+
+        RetryPolicy retryPolicy = RetryPolicy.defaultPolicy();
+        int startIndex = 0;
+        if ("--retries".equals(args[0])) {
+            if (args.length < 2) {
+                System.err.println("Invalid input: Missing value for --retries");
+                return;
+            }
+            int maxRetries;
+            try {
+                maxRetries = Integer.parseInt(args[1]);
+            } catch (NumberFormatException e) {
+                System.err.println("Invalid input: --retries must be a non-negative integer: " + args[1]);
+                return;
+            }
+            if (maxRetries < 0) {
+                System.err.println("Invalid input: --retries must be non-negative: " + maxRetries);
+                return;
+            }
+            retryPolicy = maxRetries == 0
+                    ? RetryPolicy.noRetry()
+                    : new RetryPolicy(maxRetries, retryPolicy.initialDelay(), retryPolicy.backoffMultiplier());
+            startIndex = 2;
+        }
+
+        int remaining = args.length - startIndex;
+        if (remaining < 2 || remaining % 2 != 0) {
+            printUsage();
             return;
         }
 
         try {
-            List<DownloadRequest> requests = new ArrayList<>(args.length / 2);
-            for (int i = 0; i < args.length; i += 2) {
-                requests.add(DownloadRequest.of(args[i], args[1 + i]));
+            List<DownloadRequest> requests = new ArrayList<>(remaining / 2);
+            for (int i = startIndex; i < args.length; i += 2) {
+                requests.add(DownloadRequest.of(args[i], args[i + 1]));
             }
 
             int maxConcurrent = Math.min(requests.size(), DEFAULT_MAX_CONCURRENT_DOWNLOADS);
             ConcurrentHashMap<DownloadRequest, Integer> lastPrintedPercent = new ConcurrentHashMap<>();
 
-            try (DownloadManager manager = new DownloadManager(new FileDownloader(), maxConcurrent)) {
+            try (DownloadManager manager = new DownloadManager(new FileDownloader(retryPolicy), maxConcurrent)) {
                 Thread shutdownHook = new Thread(manager::cancelAll);
                 Runtime.getRuntime().addShutdownHook(shutdownHook);
                 List<DownloadResult> results;
@@ -56,6 +86,10 @@ public final class App {
         } catch (IllegalArgumentException e) {
             System.err.println("Invalid input: " + e.getMessage());
         }
+    }
+
+    private static void printUsage() {
+        System.err.println("Usage: java -cp target/classes com.smartdownloadmanager.App [--retries <n>] <url1> <destination1> [<url2> <destination2> ...]");
     }
 
     private static void logProgress(
