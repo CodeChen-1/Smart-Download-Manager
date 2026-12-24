@@ -86,6 +86,7 @@ public class WebServer implements AutoCloseable {
     public void close() {
         server.stop(0);
         serverExecutor.shutdownNow();
+        manager.cancelAll();
         manager.close();
     }
 
