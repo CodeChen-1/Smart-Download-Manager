@@ -24,7 +24,7 @@ Milestones 1 through 5 are implemented with no third-party dependencies:
 ## Project layout
 
 - `src/main/java/com/smartdownloadmanager/` — application source
-- `src/test/java/com/smartdownloadmanager/` — zero-dependency repeatable tests (including `AppCliTest.java`)
+- `src/test/java/com/smartdownloadmanager/` — zero-dependency repeatable tests (`RetryPolicyTest`, `FileDownloaderResumeRetryTest`, `AppCliTest`)
 - `pom.xml` — Maven build and Java release settings
 
 The project has no third-party dependencies at this stage.
@@ -69,10 +69,14 @@ java -cp target/classes com.smartdownloadmanager.App https://example.com/a.bin a
 java -cp target/classes com.smartdownloadmanager.App --retries 0 https://example.com/a.bin a.bin
 ```
 
-Compile and run the zero-dependency CLI test (`AppCliTest`):
+Compile and run all zero-dependency tests:
 
 ```powershell
 javac -cp target/classes -d target/test-classes `
+  src/test/java/com/smartdownloadmanager/RetryPolicyTest.java `
+  src/test/java/com/smartdownloadmanager/FileDownloaderResumeRetryTest.java `
   src/test/java/com/smartdownloadmanager/AppCliTest.java
+java -cp "target/classes;target/test-classes" com.smartdownloadmanager.RetryPolicyTest
+java -cp "target/classes;target/test-classes" com.smartdownloadmanager.FileDownloaderResumeRetryTest
 java -cp "target/classes;target/test-classes" com.smartdownloadmanager.AppCliTest
 ```
