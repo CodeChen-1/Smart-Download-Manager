@@ -17,16 +17,20 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 public class DownloadManager implements AutoCloseable {
-    private record ActiveTask(Future<DownloadResult> future, Consumer<DownloadProgress> observer) {
+    private record ActiveTask(long runId, Future<DownloadResult> future, Consumer<DownloadProgress> observer) {
     }
 
     private final FileDownloader downloader;
     private final ExecutorService executor;
     private final ConcurrentHashMap<DownloadRequest, DownloadProgress> progressByRequest = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<DownloadRequest, ActiveTask> activeFutures = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Path, DownloadRequest> activeDestinations = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<DownloadRequest, Long> currentRunByRequest = new ConcurrentHashMap<>();
+    private final AtomicLong runIdGenerator = new AtomicLong();
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public DownloadManager(FileDownloader downloader, int maxConcurrentDownloads) {
@@ -35,6 +39,14 @@ public class DownloadManager implements AutoCloseable {
             throw new IllegalArgumentException("Max concurrent downloads must be positive");
         }
         this.executor = Executors.newFixedThreadPool(maxConcurrentDownloads);
+    }
+
+    public Future<DownloadResult> submit(DownloadRequest request) {
+        return submit(request, null);
+    }
+
+    public Future<DownloadResult> submit(DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
+        return submitTask(request, progressObserver);
     }
 
     public List<DownloadResult> downloadAll(List<DownloadRequest> requests) {
@@ -64,36 +76,22 @@ public class DownloadManager implements AutoCloseable {
             return List.of();
         }
 
-        for (DownloadRequest request : requestList) {
-            updateProgress(DownloadProgress.queued(request), progressObserver);
-        }
-
+        List<DownloadRequest> submittedRequests = new ArrayList<>(requestList.size());
         List<Future<DownloadResult>> futures = new ArrayList<>(requestList.size());
-        for (DownloadRequest request : requestList) {
-            FutureTask<DownloadResult> task = new FutureTask<>(() -> downloadOne(request, progressObserver)) {
-                @Override
-                protected void done() {
-                    activeFutures.computeIfPresent(request, (k, existing) -> existing.future() == this ? null : existing);
-                }
-            };
-            ActiveTask activeTask = new ActiveTask(task, progressObserver);
-            activeFutures.put(request, activeTask);
+        for (int i = 0; i < requestList.size(); i++) {
+            DownloadRequest request = requestList.get(i);
             try {
-                executor.execute(task);
-            } catch (RejectedExecutionException e) {
-                activeFutures.remove(request, activeTask);
-                for (int j = 0; j < futures.size(); j++) {
-                    cancel(requestList.get(j));
+                futures.add(submitTask(request, progressObserver));
+                submittedRequests.add(request);
+            } catch (RuntimeException e) {
+                for (DownloadRequest submitted : submittedRequests) {
+                    cancel(submitted);
                 }
-                for (int j = futures.size(); j < requestList.size(); j++) {
+                for (int j = i + 1; j < requestList.size(); j++) {
                     markCancelledIfNotTerminal(requestList.get(j), progressObserver);
-                }
-                if (closed.get()) {
-                    throw new IllegalStateException("DownloadManager is closed", e);
                 }
                 throw e;
             }
-            futures.add(task);
         }
 
         List<DownloadResult> results = new ArrayList<>(requestList.size());
@@ -140,7 +138,7 @@ public class DownloadManager implements AutoCloseable {
         boolean cancelled = activeTask.future().cancel(true);
         if (cancelled) {
             activeFutures.remove(request, activeTask);
-            markCancelledIfNotTerminal(request, activeTask.observer());
+            markCancelledIfNotTerminal(activeTask.runId(), request, activeTask.observer());
         }
         return cancelled;
     }
@@ -151,30 +149,84 @@ public class DownloadManager implements AutoCloseable {
         }
     }
 
-    private DownloadResult downloadOne(DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
+    private Future<DownloadResult> submitTask(DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
+        if (closed.get()) {
+            throw new IllegalStateException("DownloadManager is closed");
+        }
+        Objects.requireNonNull(request, "Download request must not be null");
+
+        Path destination = request.destination();
+        if (activeDestinations.putIfAbsent(destination, request) != null) {
+            throw new IllegalArgumentException("Destination already has an active download: " + destination);
+        }
+
+        long runId = runIdGenerator.incrementAndGet();
+        currentRunByRequest.put(request, runId);
+        updateProgress(runId, DownloadProgress.queued(request), progressObserver);
+
+        AtomicBoolean started = new AtomicBoolean(false);
+        FutureTask<DownloadResult> task = new FutureTask<>(() -> {
+            started.set(true);
+            return downloadOne(runId, request, progressObserver);
+        }) {
+            @Override
+            protected void done() {
+                activeFutures.computeIfPresent(request, (k, existing) -> existing.future() == this ? null : existing);
+                if (!started.get()) {
+                    activeDestinations.computeIfPresent(destination, (k, existing) -> existing == request ? null : existing);
+                }
+            }
+        };
+        ActiveTask activeTask = new ActiveTask(runId, task, progressObserver);
+        activeFutures.put(request, activeTask);
+        try {
+            executor.execute(task);
+        } catch (RejectedExecutionException e) {
+            activeFutures.remove(request, activeTask);
+            activeDestinations.computeIfPresent(destination, (k, existing) -> existing == request ? null : existing);
+            markCancelledIfNotTerminal(runId, request, progressObserver);
+            if (closed.get()) {
+                throw new IllegalStateException("DownloadManager is closed", e);
+            }
+            throw e;
+        }
+        return task;
+    }
+
+    private DownloadResult downloadOne(long runId, DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
         long[] lastProgress = {0L, -1L};
         try {
             long bytes = downloader.download(request, (downloaded, total) -> {
                 lastProgress[0] = downloaded;
                 lastProgress[1] = total;
-                updateProgress(DownloadProgress.running(request, downloaded, total), progressObserver);
+                updateProgress(runId, DownloadProgress.running(request, downloaded, total), progressObserver);
             });
-            updateProgress(DownloadProgress.completed(request, bytes), progressObserver);
+            updateProgress(runId, DownloadProgress.completed(request, bytes), progressObserver);
             return DownloadResult.success(request, bytes);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            updateProgress(DownloadProgress.cancelled(request, lastProgress[0], lastProgress[1]), progressObserver);
+            updateProgress(runId, DownloadProgress.cancelled(request, lastProgress[0], lastProgress[1]), progressObserver);
             return DownloadResult.failure(request, e);
         } catch (Exception e) {
-            updateProgress(DownloadProgress.failed(request, lastProgress[0], lastProgress[1], e), progressObserver);
+            updateProgress(runId, DownloadProgress.failed(request, lastProgress[0], lastProgress[1], e), progressObserver);
             return DownloadResult.failure(request, e);
+        } finally {
+            activeDestinations.computeIfPresent(request.destination(), (k, existing) -> existing == request ? null : existing);
         }
     }
 
     private void markCancelledIfNotTerminal(DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
+        Long runId = currentRunByRequest.get(request);
+        if (runId != null) {
+            markCancelledIfNotTerminal(runId, request, progressObserver);
+        }
+    }
+
+    private void markCancelledIfNotTerminal(long runId, DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
         boolean[] updated = {false};
         DownloadProgress stored = progressByRequest.computeIfPresent(request, (key, current) -> {
-            if (isTerminal(current.status())) {
+            Long currentRun = currentRunByRequest.get(key);
+            if (currentRun == null || currentRun != runId || isTerminal(current.status())) {
                 return current;
             }
             updated[0] = true;
@@ -185,8 +237,12 @@ public class DownloadManager implements AutoCloseable {
         }
     }
 
-    private void updateProgress(DownloadProgress next, Consumer<DownloadProgress> observer) {
+    private void updateProgress(long runId, DownloadProgress next, Consumer<DownloadProgress> observer) {
         DownloadProgress stored = progressByRequest.compute(next.request(), (key, current) -> {
+            Long currentRun = currentRunByRequest.get(key);
+            if (currentRun == null || currentRun != runId) {
+                return current;
+            }
             if (current != null
                     && current.status() == DownloadStatus.CANCELLED
                     && next.status() != DownloadStatus.QUEUED) {
