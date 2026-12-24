@@ -350,21 +350,8 @@ public class FileDownloader {
     }
 
     private static boolean matchesValidator(HttpResponse<?> response, String savedValidator) {
-        Optional<String> etag = response.headers().firstValue("ETag");
-        if (etag.isPresent()) {
-            String trimmed = etag.get().trim();
-            if (!trimmed.isEmpty()) {
-                return savedValidator.equals(trimmed);
-            }
-        }
-        Optional<String> lastModified = response.headers().firstValue("Last-Modified");
-        if (lastModified.isPresent()) {
-            String trimmed = lastModified.get().trim();
-            if (!trimmed.isEmpty()) {
-                return savedValidator.equals(trimmed);
-            }
-        }
-        return true;
+        String responseValidator = extractValidator(response);
+        return responseValidator != null && savedValidator.equals(responseValidator);
     }
 
     private static ContentRange parseAndValidateContentRange(HttpResponse<?> response, long expectedStart) {

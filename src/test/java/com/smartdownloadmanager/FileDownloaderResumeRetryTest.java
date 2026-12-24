@@ -44,6 +44,7 @@ public class FileDownloaderResumeRetryTest {
             testCancelThenResumeLastModified(server, baseUrl, tempDir);
             testHttp416RestartsWithoutRetry(server, baseUrl, tempDir);
             test206ValidatorMismatchRestartsWithoutRetry(server, baseUrl, tempDir);
+            test206WithoutValidatorRestartsFromZero(server, baseUrl, tempDir);
             test206TruncatedAndSubRange(server, baseUrl, tempDir);
             testDuplicateDestinationRejected(baseUrl, tempDir);
             System.out.println("All FileDownloaderResumeRetryTest checks passed.");
@@ -470,6 +471,48 @@ public class FileDownloaderResumeRetryTest {
         assertArrayEquals(payload, Files.readAllBytes(subDest), "Sub-range resumed payload mismatch");
         assertTrue(!Files.exists(partFile(subDest)), ".part file should be cleaned up");
         assertTrue(!Files.exists(metaFile(subDest)), ".part.meta file should be cleaned up");
+    }
+
+    private static void test206WithoutValidatorRestartsFromZero(HttpServer server, String baseUrl, Path tempDir)
+            throws Exception {
+        byte[] payload = makePayload(32_768, 97);
+        String etag = "\"no-val-v1\"";
+        AtomicBoolean sentNoValidator206 = new AtomicBoolean(false);
+        AtomicInteger requestCount = new AtomicInteger(0);
+        List<String> rangeHeaders = new CopyOnWriteArrayList<>();
+
+        server.createContext("/no-validator-206", exchange -> {
+            requestCount.incrementAndGet();
+            String range = exchange.getRequestHeaders().getFirst("Range");
+            rangeHeaders.add(range == null ? "" : range);
+            if (range != null && sentNoValidator206.compareAndSet(false, true)) {
+                int start = parseRangeStart(range);
+                byte[] slice = Arrays.copyOfRange(payload, start, payload.length);
+                exchange.getResponseHeaders().set("Content-Range",
+                        "bytes " + start + "-" + (payload.length - 1) + "/" + payload.length);
+                exchange.sendResponseHeaders(206, slice.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(slice);
+                }
+            } else {
+                sendBytes(exchange, 200, payload, etag, null);
+            }
+        });
+
+        FileDownloader noRetryDownloader = new FileDownloader(RetryPolicy.noRetry());
+        Path destination = tempDir.resolve("no-validator-206.bin");
+        DownloadRequest request = DownloadRequest.of(baseUrl + "/no-validator-206", destination.toString());
+
+        interruptOnFirstChunk(noRetryDownloader, request);
+        long total = noRetryDownloader.download(request);
+
+        assertTrue(sentNoValidator206.get(), "Expected server to send validatorless 206 once");
+        assertEquals(3, requestCount.get(), "Expected initial partial, validatorless 206, and clean restart 200");
+        assertEquals("", rangeHeaders.get(2), "Clean restart must not send Range header");
+        assertEquals(payload.length, total, "Restarted download length mismatch");
+        assertArrayEquals(payload, Files.readAllBytes(destination), "Restarted payload mismatch");
+        assertTrue(!Files.exists(partFile(destination)), ".part file should be cleaned up");
+        assertTrue(!Files.exists(metaFile(destination)), ".part.meta file should be cleaned up");
     }
 
     private static void testDuplicateDestinationRejected(String baseUrl, Path tempDir) {
