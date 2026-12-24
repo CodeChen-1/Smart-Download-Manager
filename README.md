@@ -12,6 +12,7 @@ Milestones 1 through 5 are implemented with no third-party dependencies:
 - **Resumable partial downloads** — stores `.part` and `.part.meta` files and resumes with `Range` / `If-Range`, validating strong `ETag` or `Last-Modified` validators and `Content-Range` responses before appending.
 - **Exponential retry backoff** — retries transient I/O errors and HTTP `408`, `429`, and `5xx` responses using `RetryPolicy` (default: 3 retries, 250 ms initial delay, 2.0x backoff multiplier).
 - **CLI retry override** — supports an optional leading `--retries <n>` flag (`0` disables retries).
+- **Local offline Web UI** — built-in `127.0.0.1` `HttpServer` JSON API (`WebServer`) and zero-dependency dashboard (`src/main/resources/web/index.html`) launched with `--ui` for live progress bars, Cancel, and Resume controls.
 
 ## Learning path
 
