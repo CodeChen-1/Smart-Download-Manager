@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Download Manager</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --text: #111827;
+      --text-muted: #5b6472;
+      --border: #dfe4ec;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-text: #ffffff;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --danger-text: #991b1b;
+      --queued-bg: #eef2ff;
+      --queued-text: #3730a3;
+      --running-bg: #dbeafe;
+      --running-text: #1e40af;
+      --completed-bg: #dcfce7;
+      --completed-text: #166534;
+      --failed-bg: #fee2e2;
+      --failed-text: #991b1b;
+      --cancelled-bg: #f3f4f6;
+      --cancelled-text: #4b5563;
+      --track: #e5e7eb;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --radius: 12px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --surface: #1e293b;
+        --surface-alt: #162032;
+        --text: #f1f5f9;
+        --text-muted: #94a3b8;
+        --border: #334155;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --primary-text: #ffffff;
+        --danger: #ef4444;
+        --danger-bg: rgba(127, 29, 29, 0.35);
+        --danger-border: #7f1d1d;
+        --danger-text: #fca5a5;
+        --queued-bg: rgba(55, 48, 163, 0.35);
+        --queued-text: #c7d2fe;
+        --running-bg: rgba(30, 64, 175, 0.4);
+        --running-text: #93c5fd;
+        --completed-bg: rgba(22, 101, 52, 0.4);
+        --completed-text: #86efac;
+        --failed-bg: rgba(153, 27, 27, 0.4);
+        --failed-text: #fca5a5;
+        --cancelled-bg: rgba(71, 85, 105, 0.4);
+        --cancelled-text: #cbd5e1;
+        --track: #334155;
+        --shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    .header-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+      flex-shrink: 0;
+    }
+
+    .status-dot.offline {
+      background: var(--danger);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .card-title {
+      margin: 0 0 14px;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 220px auto;
+      gap: 12px;
+      align-items: end;
+    }
+
+    @media (max-width: 720px) {
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    label {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    input[type="url"],
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-size: 0.9375rem;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    input[type="url"]:focus,
+    input[type="text"]:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+    }
+
+    button {
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-text);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface-alt);
+      color: var(--text);
+      border-color: var(--border);
+      padding: 6px 12px;
+      font-size: 0.8125rem;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      border-color: var(--text-muted);
+    }
+
+    .btn-danger {
+      background: transparent;
+      color: var(--danger);
+      border-color: var(--danger-border);
+      padding: 6px 12px;
+      font-size: 0.8125rem;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-bg);
+    }
+
+    .error-banner {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: var(--danger-text);
+      font-size: 0.875rem;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .error-banner.visible {
+      display: flex;
+    }
+
+    .dismiss-btn {
+      background: transparent;
+      border: none;
+      color: inherit;
+      padding: 2px 6px;
+      font-size: 1rem;
+      line-height: 1;
+      opacity: 0.8;
+    }
+
+    .dismiss-btn:hover {
+      opacity: 1;
+    }
+
+    .downloads-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--text-muted);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      background: var(--surface-alt);
+    }
+
+    .empty-state strong {
+      display: block;
+      color: var(--text);
+      margin-bottom: 4px;
+      font-size: 0.95rem;
+    }
+
+    .download-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      background: var(--surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .item-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .item-identity {
+      min-width: 0;
+      flex: 1 1 260px;
+    }
+
+    .item-filename {
+      font-weight: 600;
+      font-size: 0.95rem;
+      word-break: break-word;
+    }
+
+    .item-url {
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+      word-break: break-all;
+      margin-top: 2px;
+    }
+
+    .item-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .status-pill {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .status-QUEUED {
+      background: var(--queued-bg);
+      color: var(--queued-text);
+    }
+
+    .status-RUNNING {
+      background: var(--running-bg);
+      color: var(--running-text);
+    }
+
+    .status-COMPLETED {
+      background: var(--completed-bg);
+      color: var(--completed-text);
+    }
+
+    .status-FAILED {
+      background: var(--failed-bg);
+      color: var(--failed-text);
+    }
+
+    .status-CANCELLED {
+      background: var(--cancelled-bg);
+      color: var(--cancelled-text);
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--track);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--primary);
+      transition: width 0.25s ease;
+    }
+
+    .progress-fill.completed {
+      background: #16a34a;
+    }
+
+    .progress-fill.failed {
+      background: var(--danger);
+    }
+
+    .progress-fill.cancelled {
+      background: #6b7280;
+    }
+
+    .progress-fill.indeterminate {
+      width: 38%;
+      animation: indeterminate-slide 1.3s ease-in-out infinite;
+    }
+
+    @keyframes indeterminate-slide {
+      0% {
+        transform: translateX(-100%);
+      }
+      100% {
+        transform: translateX(300%);
+      }
+    }
+
+    .item-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    .item-error {
+      font-size: 0.8125rem;
+      color: var(--danger-text);
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>Smart Download Manager</h1>
+        <p class="subtitle">Local offline dashboard</p>
+      </div>
+      <div class="header-pill" id="live-status" aria-live="polite">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text">Connecting...</span>
+      </div>
+    </header>
+
+    <section class="card" aria-label="Add Download">
+      <h2 class="card-title">Add Download</h2>
+      <form id="download-form" class="form-grid" novalidate>
+        <div class="field">
+          <label for="url-input">File URL</label>
+          <input id="url-input" name="url" type="url" required placeholder="https://example.com/file.zip" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="filename-input">Filename (optional)</label>
+          <input id="filename-input" name="filename" type="text" placeholder="Optional filename" autocomplete="off">
+        </div>
+        <button type="submit" id="start-btn" class="btn-primary">Start Download</button>
+      </form>
+      <div id="error-banner" class="error-banner" role="alert">
+        <span id="error-text"></span>
+        <button type="button" id="error-dismiss" class="dismiss-btn" aria-label="Dismiss error">&times;</button>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Downloads">
+      <h2 class="card-title">Downloads</h2>
+      <div id="downloads-list" class="downloads-list"></div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const POLL_INTERVAL_MS = 500;
+      const form = document.getElementById("download-form");
+      const urlInput = document.getElementById("url-input");
+      const filenameInput = document.getElementById("filename-input");
+      const startBtn = document.getElementById("start-btn");
+      const errorBanner = document.getElementById("error-banner");
+      const errorText = document.getElementById("error-text");
+      const errorDismiss = document.getElementById("error-dismiss");
+      const downloadsList = document.getElementById("downloads-list");
+      const statusDot = document.getElementById("status-dot");
+      const statusText = document.getElementById("status-text");
+
+      let pollInFlight = false;
+
+      function showError(message) {
+        errorText.textContent = message;
+        errorBanner.classList.add("visible");
+      }
+
+      function clearError() {
+        errorText.textContent = "";
+        errorBanner.classList.remove("visible");
+      }
+
+      function formatBytes(bytes) {
+        if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+          return "0 B";
+        }
+        const units = ["B", "KB", "MB", "GB", "TB"];
+        let value = bytes;
+        let unitIndex = 0;
+        while (value >= 1024 && unitIndex < units.length - 1) {
+          value /= 1024;
+          unitIndex++;
+        }
+        if (unitIndex === 0) {
+          return Math.round(value) + " B";
+        }
+        return value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2) + " " + units[unitIndex];
+      }
+
+      function updateLiveStatus(online, items) {
+        if (!online) {
+          statusDot.classList.add("offline");
+          statusText.textContent = "Disconnected";
+          return;
+        }
+        statusDot.classList.remove("offline");
+        const active = items.filter(function (item) {
+          return item.status === "QUEUED" || item.status === "RUNNING";
+        }).length;
+        if (active > 0) {
+          statusText.textContent = active + " active / " + items.length + " total";
+        } else if (items.length > 0) {
+          statusText.textContent = "Idle / " + items.length + " total";
+        } else {
+          statusText.textContent = "Ready";
+        }
+      }
+
+      function createElement(tag, className, text) {
+        const el = document.createElement(tag);
+        if (className) {
+          el.className = className;
+        }
+        if (text !== undefined) {
+          el.textContent = text;
+        }
+        return el;
+      }
+
+      async function extractErrorMessage(response) {
+        try {
+          const data = await response.json();
+          if (data && typeof data.error === "string" && data.error.trim()) {
+            return data.error;
+          }
+        } catch (ignored) {
+        }
+        return "Request failed (HTTP " + response.status + ")";
+      }
+
+      async function performAction(id, action, button) {
+        clearError();
+        button.disabled = true;
+        try {
+          const response = await fetch(
+            "/api/downloads/" + encodeURIComponent(id) + "/" + action,
+            { method: "POST" }
+          );
+          if (!response.ok) {
+            showError(await extractErrorMessage(response));
+          }
+          await pollDownloads();
+        } catch (err) {
+          showError("Could not reach server: " + (err && err.message ? err.message : "Network error"));
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      function renderDownloads(items) {
+        const fragment = document.createDocumentFragment();
+
+        if (!items || items.length === 0) {
+          const empty = createElement("div", "empty-state");
+          empty.appendChild(createElement("strong", null, "No downloads yet"));
+          empty.appendChild(createElement("span", null, "Enter a URL above to start your first download."));
+          fragment.appendChild(empty);
+          downloadsList.replaceChildren(fragment);
+          return;
+        }
+
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          const card = createElement("article", "download-item");
+
+          const header = createElement("div", "item-header");
+          const identity = createElement("div", "item-identity");
+          identity.appendChild(createElement("div", "item-filename", item.filename || "download"));
+          identity.appendChild(createElement("div", "item-url", item.url || ""));
+          header.appendChild(identity);
+
+          const badges = createElement("div", "item-badges");
+          const status = item.status || "QUEUED";
+          badges.appendChild(createElement("span", "status-pill status-" + status, status));
+
+          if (status === "QUEUED" || status === "RUNNING") {
+            const cancelBtn = createElement("button", "btn-danger", "Cancel");
+            cancelBtn.type = "button";
+            cancelBtn.addEventListener("click", function () {
+              performAction(item.id, "cancel", cancelBtn);
+            });
+            badges.appendChild(cancelBtn);
+          } else if (status === "CANCELLED" || status === "FAILED") {
+            const resumeBtn = createElement("button", "btn-secondary", "Resume");
+            resumeBtn.type = "button";
+            resumeBtn.addEventListener("click", function () {
+              performAction(item.id, "resume", resumeBtn);
+            });
+            badges.appendChild(resumeBtn);
+          }
+          header.appendChild(badges);
+          card.appendChild(header);
+
+          const track = createElement("div", "progress-track");
+          const fill = createElement("div", "progress-fill");
+          const hasTotal = typeof item.totalBytes === "number" && item.totalBytes >= 0;
+          const hasPercent = typeof item.percent === "number" && item.percent >= 0;
+
+          if (status === "COMPLETED") {
+            fill.classList.add("completed");
+            fill.style.width = "100%";
+          } else if (status === "FAILED") {
+            fill.classList.add("failed");
+            fill.style.width = hasPercent ? Math.min(100, item.percent) + "%" : "100%";
+          } else if (status === "CANCELLED") {
+            fill.classList.add("cancelled");
+            fill.style.width = hasPercent ? Math.min(100, item.percent) + "%" : "0%";
+          } else if (hasPercent) {
+            fill.style.width = Math.min(100, item.percent) + "%";
+          } else if (status === "RUNNING") {
+            fill.classList.add("indeterminate");
+          } else {
+            fill.style.width = "0%";
+          }
+          track.appendChild(fill);
+          card.appendChild(track);
+
+          const meta = createElement("div", "item-meta");
+          const downloadedText = formatBytes(item.bytesDownloaded || 0);
+          const bytesLabel = hasTotal
+            ? downloadedText + " / " + formatBytes(item.totalBytes)
+            : downloadedText + " downloaded";
+          meta.appendChild(createElement("span", null, bytesLabel));
+
+          const percentLabel = status === "COMPLETED"
+            ? "100%"
+            : hasPercent
+              ? item.percent + "%"
+              : status === "RUNNING"
+                ? "In progress"
+                : status === "QUEUED"
+                  ? "Queued"
+                  : "";
+          meta.appendChild(createElement("span", null, percentLabel));
+          card.appendChild(meta);
+
+          if (item.error) {
+            card.appendChild(createElement("div", "item-error", item.error));
+          }
+
+          fragment.appendChild(card);
+        }
+
+        downloadsList.replaceChildren(fragment);
+      }
+
+      async function pollDownloads() {
+        if (pollInFlight) {
+          return;
+        }
+        pollInFlight = true;
+        try {
+          const response = await fetch("/api/downloads", { cache: "no-store" });
+          if (!response.ok) {
+            updateLiveStatus(false, []);
+            return;
+          }
+          const items = await response.json();
+          const list = Array.isArray(items) ? items : [];
+          updateLiveStatus(true, list);
+          renderDownloads(list);
+        } catch (ignored) {
+          updateLiveStatus(false, []);
+        } finally {
+          pollInFlight = false;
+        }
+      }
+
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        clearError();
+
+        const url = urlInput.value.trim();
+        const filename = filenameInput.value.trim();
+
+        if (!url) {
+          showError("Please enter a download URL.");
+          urlInput.focus();
+          return;
+        }
+
+        const payload = { url: url };
+        if (filename) {
+          payload.filename = filename;
+        }
+
+        startBtn.disabled = true;
+        try {
+          const response = await fetch("/api/downloads", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (!response.ok) {
+            showError(await extractErrorMessage(response));
+            return;
+          }
+          urlInput.value = "";
+          filenameInput.value = "";
+          urlInput.focus();
+          await pollDownloads();
+        } catch (err) {
+          showError("Could not start download: " + (err && err.message ? err.message : "Network error"));
+        } finally {
+          startBtn.disabled = false;
+        }
+      });
+
+      errorDismiss.addEventListener("click", clearError);
+
+      pollDownloads();
+      setInterval(pollDownloads, POLL_INTERVAL_MS);
+    })();
+  </script>
+</body>
+</html>
