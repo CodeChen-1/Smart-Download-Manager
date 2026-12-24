@@ -178,21 +178,20 @@ public class FileDownloader {
                 String validator = extractValidator(response);
                 long downloaded;
                 try (InputStream in = response.body()) {
-                    if (validator != null) {
-                        saveMetadata(metaFile, url, validator, contentLength);
-                    } else {
-                        deleteQuietly(metaFile);
-                    }
-                    restartedFromZero = false;
-                    if (listener != null) {
-                        listener.onProgress(0L, contentLength);
-                    }
+                    deleteQuietly(metaFile);
                     try (OutputStream out = Files.newOutputStream(
                             partFile,
                             StandardOpenOption.CREATE,
                             StandardOpenOption.WRITE,
                             StandardOpenOption.TRUNCATE_EXISTING
                     )) {
+                        if (validator != null) {
+                            saveMetadata(metaFile, url, validator, contentLength);
+                        }
+                        restartedFromZero = false;
+                        if (listener != null) {
+                            listener.onProgress(0L, contentLength);
+                        }
                         downloaded = copyStream(in, out, 0L, contentLength, listener);
                     }
                     if (contentLength >= 0L && downloaded != contentLength) {
