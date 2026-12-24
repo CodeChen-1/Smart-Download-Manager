@@ -222,6 +222,10 @@ public final class App {
                     System.out.println("[RUNNING]   " + name + " downloading (" + progress.bytesDownloaded() + " bytes so far)");
                 }
             }
+            case RETRYING -> System.err.println(
+                    "[RETRYING]  " + name + " (attempt " + progress.retryAttempt()
+                            + "/" + progress.maxRetries() + " in " + progress.retryDelayMillis() + " ms)"
+            );
             case COMPLETED -> System.out.println("[COMPLETED] " + name + " (" + progress.bytesDownloaded() + " bytes)");
             case FAILED -> {
                 String message = progress.error() != null ? progress.error().getMessage() : "Unknown error";

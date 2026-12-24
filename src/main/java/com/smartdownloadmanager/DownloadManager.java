@@ -196,10 +196,30 @@ public class DownloadManager implements AutoCloseable {
     private DownloadResult downloadOne(long runId, DownloadRequest request, Consumer<DownloadProgress> progressObserver) {
         long[] lastProgress = {0L, -1L};
         try {
-            long bytes = downloader.download(request, (downloaded, total) -> {
-                lastProgress[0] = downloaded;
-                lastProgress[1] = total;
-                updateProgress(runId, DownloadProgress.running(request, downloaded, total), progressObserver);
+            long bytes = downloader.download(request, new FileDownloader.ProgressListener() {
+                @Override
+                public void onProgress(long downloaded, long total) {
+                    lastProgress[0] = downloaded;
+                    lastProgress[1] = total;
+                    updateProgress(runId, DownloadProgress.running(request, downloaded, total), progressObserver);
+                }
+
+                @Override
+                public void onRetry(int attempt, int maxRetries, java.time.Duration delay, Throwable cause) {
+                    updateProgress(
+                            runId,
+                            DownloadProgress.retrying(
+                                    request,
+                                    lastProgress[0],
+                                    lastProgress[1],
+                                    attempt,
+                                    maxRetries,
+                                    delay.toMillis(),
+                                    cause
+                            ),
+                            progressObserver
+                    );
+                }
             });
             updateProgress(runId, DownloadProgress.completed(request, bytes), progressObserver);
             return DownloadResult.success(request, bytes);

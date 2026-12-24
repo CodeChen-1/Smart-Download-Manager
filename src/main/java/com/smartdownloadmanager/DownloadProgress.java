@@ -7,8 +7,21 @@ public record DownloadProgress(
         DownloadStatus status,
         long bytesDownloaded,
         long totalBytes,
-        Throwable error
+        Throwable error,
+        int retryAttempt,
+        int maxRetries,
+        long retryDelayMillis
 ) {
+    public DownloadProgress(
+            DownloadRequest request,
+            DownloadStatus status,
+            long bytesDownloaded,
+            long totalBytes,
+            Throwable error
+    ) {
+        this(request, status, bytesDownloaded, totalBytes, error, 0, 0, 0L);
+    }
+
     public DownloadProgress {
         Objects.requireNonNull(request, "Download request must not be null");
         Objects.requireNonNull(status, "Download status must not be null");
@@ -18,6 +31,15 @@ public record DownloadProgress(
         if (totalBytes < -1) {
             throw new IllegalArgumentException("Total bytes must be -1 (unknown) or non-negative");
         }
+        if (retryAttempt < 0) {
+            throw new IllegalArgumentException("Retry attempt must not be negative");
+        }
+        if (maxRetries < 0) {
+            throw new IllegalArgumentException("Max retries must not be negative");
+        }
+        if (retryDelayMillis < 0) {
+            throw new IllegalArgumentException("Retry delay must not be negative");
+        }
     }
 
     public static DownloadProgress queued(DownloadRequest request) {
@@ -26,6 +48,27 @@ public record DownloadProgress(
 
     public static DownloadProgress running(DownloadRequest request, long bytesDownloaded, long totalBytes) {
         return new DownloadProgress(request, DownloadStatus.RUNNING, bytesDownloaded, totalBytes, null);
+    }
+
+    public static DownloadProgress retrying(
+            DownloadRequest request,
+            long bytesDownloaded,
+            long totalBytes,
+            int retryAttempt,
+            int maxRetries,
+            long retryDelayMillis,
+            Throwable error
+    ) {
+        return new DownloadProgress(
+                request,
+                DownloadStatus.RETRYING,
+                bytesDownloaded,
+                totalBytes,
+                error,
+                retryAttempt,
+                maxRetries,
+                retryDelayMillis
+        );
     }
 
     public static DownloadProgress completed(DownloadRequest request, long bytesDownloaded) {

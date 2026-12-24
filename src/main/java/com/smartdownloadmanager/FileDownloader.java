@@ -38,6 +38,9 @@ public class FileDownloader {
     @FunctionalInterface
     public interface ProgressListener {
         void onProgress(long bytesDownloaded, long totalBytes);
+
+        default void onRetry(int attempt, int maxRetries, Duration delay, Throwable cause) {
+        }
     }
 
     public FileDownloader() {
@@ -100,7 +103,11 @@ public class FileDownloader {
                     throw e;
                 }
                 retryAttempt++;
-                sleepBeforeRetry(retryAttempt);
+                Duration delay = retryPolicy.delayForAttempt(retryAttempt);
+                if (listener != null) {
+                    listener.onRetry(retryAttempt, retryPolicy.maxRetries(), delay, e);
+                }
+                sleepBeforeRetry(delay);
                 continue;
             }
 
@@ -149,7 +156,11 @@ public class FileDownloader {
                         throw e;
                     }
                     retryAttempt++;
-                    sleepBeforeRetry(retryAttempt);
+                    Duration delay = retryPolicy.delayForAttempt(retryAttempt);
+                    if (listener != null) {
+                        listener.onRetry(retryAttempt, retryPolicy.maxRetries(), delay, e);
+                    }
+                    sleepBeforeRetry(delay);
                     continue;
                 }
 
@@ -208,7 +219,11 @@ public class FileDownloader {
                         throw e;
                     }
                     retryAttempt++;
-                    sleepBeforeRetry(retryAttempt);
+                    Duration delay = retryPolicy.delayForAttempt(retryAttempt);
+                    if (listener != null) {
+                        listener.onRetry(retryAttempt, retryPolicy.maxRetries(), delay, e);
+                    }
+                    sleepBeforeRetry(delay);
                     continue;
                 }
 
@@ -239,7 +254,16 @@ public class FileDownloader {
                     throw new IOException("Download failed with HTTP status " + statusCode);
                 }
                 retryAttempt++;
-                sleepBeforeRetry(retryAttempt);
+                Duration delay = retryPolicy.delayForAttempt(retryAttempt);
+                if (listener != null) {
+                    listener.onRetry(
+                            retryAttempt,
+                            retryPolicy.maxRetries(),
+                            delay,
+                            new IOException("Download failed with HTTP status " + statusCode)
+                    );
+                }
+                sleepBeforeRetry(delay);
                 continue;
             }
 
@@ -276,8 +300,7 @@ public class FileDownloader {
         return downloaded;
     }
 
-    private void sleepBeforeRetry(int retryAttempt) throws InterruptedException {
-        Duration delay = retryPolicy.delayForAttempt(retryAttempt);
+    private void sleepBeforeRetry(Duration delay) throws InterruptedException {
         long millis = delay.toMillis();
         if (millis > 0L) {
             Thread.sleep(millis);
