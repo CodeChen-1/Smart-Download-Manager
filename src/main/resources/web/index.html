@@ -24,6 +24,9 @@
       --queued-text: #3730a3;
       --running-bg: #dbeafe;
       --running-text: #1e40af;
+      --retrying-bg: #fef3c7;
+      --retrying-text: #92400e;
+      --retrying-border: #fcd34d;
       --completed-bg: #dcfce7;
       --completed-text: #166534;
       --failed-bg: #fee2e2;
@@ -54,6 +57,9 @@
         --queued-text: #c7d2fe;
         --running-bg: rgba(30, 64, 175, 0.4);
         --running-text: #93c5fd;
+        --retrying-bg: rgba(146, 64, 14, 0.35);
+        --retrying-text: #fcd34d;
+        --retrying-border: #92400e;
         --completed-bg: rgba(22, 101, 52, 0.4);
         --completed-text: #86efac;
         --failed-bg: rgba(153, 27, 27, 0.4);
@@ -364,6 +370,11 @@
       color: var(--running-text);
     }
 
+    .status-RETRYING {
+      background: var(--retrying-bg);
+      color: var(--retrying-text);
+    }
+
     .status-COMPLETED {
       background: var(--completed-bg);
       color: var(--completed-text);
@@ -403,6 +414,10 @@
       background: var(--danger);
     }
 
+    .progress-fill.retrying {
+      background: #d97706;
+    }
+
     .progress-fill.cancelled {
       background: #6b7280;
     }
@@ -436,6 +451,16 @@
       color: var(--danger-text);
       background: var(--danger-bg);
       border: 1px solid var(--danger-border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      word-break: break-word;
+    }
+
+    .item-retrying {
+      font-size: 0.8125rem;
+      color: var(--retrying-text);
+      background: var(--retrying-bg);
+      border: 1px solid var(--retrying-border);
       border-radius: 6px;
       padding: 6px 10px;
       word-break: break-word;
@@ -523,6 +548,17 @@
         return value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2) + " " + units[unitIndex];
       }
 
+      function formatDelay(ms) {
+        if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) {
+          return "0 ms";
+        }
+        if (ms < 1000) {
+          return Math.round(ms) + " ms";
+        }
+        const seconds = ms / 1000;
+        return (Number.isInteger(seconds) ? seconds : seconds.toFixed(1)) + " s";
+      }
+
       function updateLiveStatus(online, items) {
         if (!online) {
           statusDot.classList.add("offline");
@@ -531,7 +567,7 @@
         }
         statusDot.classList.remove("offline");
         const active = items.filter(function (item) {
-          return item.status === "QUEUED" || item.status === "RUNNING";
+          return item.status === "QUEUED" || item.status === "RUNNING" || item.status === "RETRYING";
         }).length;
         if (active > 0) {
           statusText.textContent = active + " active / " + items.length + " total";
@@ -609,7 +645,7 @@
           const status = item.status || "QUEUED";
           badges.appendChild(createElement("span", "status-pill status-" + status, status));
 
-          if (status === "QUEUED" || status === "RUNNING") {
+          if (status === "QUEUED" || status === "RUNNING" || status === "RETRYING") {
             const cancelBtn = createElement("button", "btn-danger", "Cancel");
             cancelBtn.type = "button";
             cancelBtn.addEventListener("click", function () {
@@ -642,6 +678,13 @@
           } else if (status === "CANCELLED") {
             fill.classList.add("cancelled");
             fill.style.width = hasPercent ? Math.min(100, item.percent) + "%" : "0%";
+          } else if (status === "RETRYING") {
+            fill.classList.add("retrying");
+            if (hasPercent) {
+              fill.style.width = Math.min(100, item.percent) + "%";
+            } else {
+              fill.classList.add("indeterminate");
+            }
           } else if (hasPercent) {
             fill.style.width = Math.min(100, item.percent) + "%";
           } else if (status === "RUNNING") {
@@ -661,17 +704,25 @@
 
           const percentLabel = status === "COMPLETED"
             ? "100%"
-            : hasPercent
-              ? item.percent + "%"
-              : status === "RUNNING"
-                ? "In progress"
-                : status === "QUEUED"
-                  ? "Queued"
-                  : "";
+            : status === "RETRYING"
+              ? "Retrying " + (item.retryAttempt || 0) + "/" + (item.maxRetries || 0) + " in " + formatDelay(item.retryDelayMillis || 0)
+              : hasPercent
+                ? item.percent + "%"
+                : status === "RUNNING"
+                  ? "In progress"
+                  : status === "QUEUED"
+                    ? "Queued"
+                    : "";
           meta.appendChild(createElement("span", null, percentLabel));
           card.appendChild(meta);
 
-          if (item.error) {
+          if (status === "RETRYING") {
+            let retryMessage = "Retrying (attempt " + (item.retryAttempt || 0) + "/" + (item.maxRetries || 0) + ") in " + formatDelay(item.retryDelayMillis || 0) + "...";
+            if (item.error) {
+              retryMessage += " — " + item.error;
+            }
+            card.appendChild(createElement("div", "item-retrying", retryMessage));
+          } else if (item.error) {
             card.appendChild(createElement("div", "item-error", item.error));
           }
 

@@ -336,6 +336,9 @@ public class WebServer implements AutoCloseable {
         long bytesDownloaded = progress != null ? progress.bytesDownloaded() : 0L;
         long totalBytes = progress != null ? progress.totalBytes() : -1L;
         int percent = progress != null ? progress.percentComplete() : -1;
+        int retryAttempt = progress != null ? progress.retryAttempt() : 0;
+        int maxRetries = progress != null ? progress.maxRetries() : 0;
+        long retryDelayMillis = progress != null ? progress.retryDelayMillis() : 0L;
         String errorJsonValue = "null";
         if (progress != null && progress.error() != null) {
             Throwable err = progress.error();
@@ -354,6 +357,9 @@ public class WebServer implements AutoCloseable {
                 + ",\"bytesDownloaded\":" + bytesDownloaded
                 + ",\"totalBytes\":" + totalBytes
                 + ",\"percent\":" + percent
+                + ",\"retryAttempt\":" + retryAttempt
+                + ",\"maxRetries\":" + maxRetries
+                + ",\"retryDelayMillis\":" + retryDelayMillis
                 + ",\"error\":" + errorJsonValue
                 + "}";
     }

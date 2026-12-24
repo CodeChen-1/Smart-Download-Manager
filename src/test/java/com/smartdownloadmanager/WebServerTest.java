@@ -57,6 +57,7 @@ public class WebServerTest {
                 testPathTraversalRejected(client, apiBase, fixtureBase + "/fast.bin", tempDownloadDir);
                 testInvalidUrlAndErrors(client, apiBase);
             }
+            testRetryingStateExposed(client, fixtureServer, fixtureBase, tempDownloadDir, fastData);
 
             System.out.println("WebServerTest passed");
         } finally {
@@ -176,6 +177,46 @@ public class WebServerTest {
         HttpRequest deleteReq = HttpRequest.newBuilder(URI.create(apiBase + "/api/downloads")).DELETE().build();
         HttpResponse<String> deleteResp = client.send(deleteReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         assertEquals(405, deleteResp.statusCode(), "Expected 405 for DELETE /api/downloads");
+    }
+
+    private static void testRetryingStateExposed(
+            HttpClient client,
+            HttpServer fixtureServer,
+            String fixtureBase,
+            Path downloadDir,
+            byte[] expected
+    ) throws Exception {
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        fixtureServer.createContext("/flaky.bin", exchange -> {
+            if (attempts.incrementAndGet() == 1) {
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+                return;
+            }
+            serveBytes(exchange, expected, "\"flaky-v1\"", false);
+        });
+
+        RetryPolicy visibleRetry = new RetryPolicy(2, Duration.ofMillis(300), 2.0);
+        try (WebServer webServer = new WebServer(0, downloadDir, visibleRetry, 2)) {
+            webServer.start();
+            String apiBase = "http://127.0.0.1:" + webServer.getPort();
+            String payload = "{\"url\":\"" + fixtureBase + "/flaky.bin\",\"filename\":\"flaky.bin\"}";
+            HttpResponse<String> createResp = postJson(client, apiBase + "/api/downloads", payload);
+            assertEquals(202, createResp.statusCode(), "POST /api/downloads flaky status");
+            String id = extractJsonString(createResp.body(), "id");
+
+            String retryingTask = pollTask(client, apiBase, id, task ->
+                    "RETRYING".equals(extractJsonString(task, "status"))
+                            && extractJsonLong(task, "retryAttempt") == 1L
+                            && extractJsonLong(task, "retryDelayMillis") >= 300L,
+                    5_000
+            );
+            assertTrue(retryingTask != null, "Expected RETRYING state with retryAttempt=1 and retryDelayMillis>=300");
+
+            String completedTask = pollTask(client, apiBase, id,
+                    task -> "COMPLETED".equals(extractJsonString(task, "status")), 10_000);
+            assertTrue(completedTask != null, "Expected flaky download to complete after retry");
+        }
     }
 
     private static void serveBytes(HttpExchange exchange, byte[] data, String etag, boolean slow) throws IOException {
