@@ -617,7 +617,8 @@
             });
             badges.appendChild(cancelBtn);
           } else if (status === "CANCELLED" || status === "FAILED") {
-            const resumeBtn = createElement("button", "btn-secondary", "Resume");
+            const actionLabel = status === "FAILED" ? "Retry" : "Resume";
+            const resumeBtn = createElement("button", "btn-secondary", actionLabel);
             resumeBtn.type = "button";
             resumeBtn.addEventListener("click", function () {
               performAction(item.id, "resume", resumeBtn);
