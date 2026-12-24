@@ -1,12 +1,17 @@
 package com.smartdownloadmanager;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 
 public final class App {
     private static final int DEFAULT_MAX_CONCURRENT_DOWNLOADS = 3;
     private static final int PROGRESS_STEP_PERCENT = 25;
+    private static final int DEFAULT_UI_PORT = 8080;
+    private static final String DEFAULT_UI_DIR = "downloads";
 
     private App() {
     }
@@ -14,6 +19,11 @@ public final class App {
     public static void main(String[] args) {
         if (args.length == 0) {
             printUsage();
+            return;
+        }
+
+        if ("--ui".equals(args[0])) {
+            runWebUi(args);
             return;
         }
 
@@ -88,8 +98,100 @@ public final class App {
         }
     }
 
+    private static void runWebUi(String[] args) {
+        int port = DEFAULT_UI_PORT;
+        Path downloadDir = Path.of(DEFAULT_UI_DIR);
+        RetryPolicy retryPolicy = RetryPolicy.defaultPolicy();
+
+        for (int i = 1; i < args.length; i++) {
+            String flag = args[i];
+            switch (flag) {
+                case "--port" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("Invalid input: Missing value for --port");
+                        return;
+                    }
+                    String rawPort = args[++i];
+                    try {
+                        port = Integer.parseInt(rawPort);
+                    } catch (NumberFormatException e) {
+                        System.err.println("Invalid input: --port must be an integer between 0 and 65535: " + rawPort);
+                        return;
+                    }
+                    if (port < 0 || port > 65535) {
+                        System.err.println("Invalid input: --port must be between 0 and 65535: " + port);
+                        return;
+                    }
+                }
+                case "--dir" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("Invalid input: Missing value for --dir");
+                        return;
+                    }
+                    String rawDir = args[++i];
+                    if (rawDir.isBlank()) {
+                        System.err.println("Invalid input: --dir must not be blank");
+                        return;
+                    }
+                    downloadDir = Path.of(rawDir);
+                }
+                case "--retries" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("Invalid input: Missing value for --retries");
+                        return;
+                    }
+                    String rawRetries = args[++i];
+                    int maxRetries;
+                    try {
+                        maxRetries = Integer.parseInt(rawRetries);
+                    } catch (NumberFormatException e) {
+                        System.err.println("Invalid input: --retries must be a non-negative integer: " + rawRetries);
+                        return;
+                    }
+                    if (maxRetries < 0) {
+                        System.err.println("Invalid input: --retries must be non-negative: " + maxRetries);
+                        return;
+                    }
+                    retryPolicy = maxRetries == 0
+                            ? RetryPolicy.noRetry()
+                            : new RetryPolicy(maxRetries, retryPolicy.initialDelay(), retryPolicy.backoffMultiplier());
+                }
+                default -> {
+                    System.err.println("Invalid input: Unknown flag: " + flag);
+                    return;
+                }
+            }
+        }
+
+        CountDownLatch stopLatch = new CountDownLatch(1);
+        try (WebServer server = new WebServer(port, downloadDir, retryPolicy, DEFAULT_MAX_CONCURRENT_DOWNLOADS)) {
+            Thread shutdownHook = new Thread(stopLatch::countDown);
+            Runtime.getRuntime().addShutdownHook(shutdownHook);
+            try {
+                server.start();
+                System.out.println("Smart Download Manager Web UI running at http://127.0.0.1:" + server.getPort());
+                System.out.println("Saving downloads to: " + server.getDownloadDir());
+                System.out.println("Press Ctrl+C to stop.");
+                stopLatch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ignored) {
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            System.err.println("Invalid input: " + e.getMessage());
+        } catch (IOException e) {
+            System.err.println("Failed to start Web UI: " + e.getMessage());
+        }
+    }
+
     private static void printUsage() {
-        System.err.println("Usage: java -cp target/classes com.smartdownloadmanager.App [--retries <n>] <url1> <destination1> [<url2> <destination2> ...]");
+        System.err.println("Usage:");
+        System.err.println("  CLI:    java -cp target/classes com.smartdownloadmanager.App [--retries <n>] <url1> <destination1> [<url2> <destination2> ...]");
+        System.err.println("  Web UI: java -cp target/classes com.smartdownloadmanager.App --ui [--port <n>] [--dir <path>] [--retries <n>]");
     }
 
     private static void logProgress(
