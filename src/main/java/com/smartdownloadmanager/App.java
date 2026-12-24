@@ -2,9 +2,11 @@ package com.smartdownloadmanager;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class App {
     private static final int DEFAULT_MAX_CONCURRENT_DOWNLOADS = 3;
+    private static final int PROGRESS_STEP_PERCENT = 25;
 
     private App() {
     }
@@ -18,13 +20,25 @@ public final class App {
         try {
             List<DownloadRequest> requests = new ArrayList<>(args.length / 2);
             for (int i = 0; i < args.length; i += 2) {
-                requests.add(DownloadRequest.of(args[i], args[i + 1]));
+                requests.add(DownloadRequest.of(args[i], args[1 + i]));
             }
 
             int maxConcurrent = Math.min(requests.size(), DEFAULT_MAX_CONCURRENT_DOWNLOADS);
+            ConcurrentHashMap<DownloadRequest, Integer> lastPrintedPercent = new ConcurrentHashMap<>();
+
             try (DownloadManager manager = new DownloadManager(new FileDownloader(), maxConcurrent)) {
-                System.out.println("Starting " + requests.size() + " download(s) with up to " + maxConcurrent + " concurrent worker(s)...");
-                List<DownloadResult> results = manager.downloadAll(requests);
+                Thread shutdownHook = new Thread(manager::cancelAll);
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
+                List<DownloadResult> results;
+                try {
+                    System.out.println("Starting " + requests.size() + " download(s) with up to " + maxConcurrent + " concurrent worker(s)...");
+                    results = manager.downloadAll(requests, progress -> logProgress(progress, lastPrintedPercent));
+                } finally {
+                    try {
+                        Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                    } catch (IllegalStateException ignored) {
+                    }
+                }
 
                 int succeeded = 0;
                 for (DownloadResult result : results) {
@@ -41,6 +55,43 @@ public final class App {
             }
         } catch (IllegalArgumentException e) {
             System.err.println("Invalid input: " + e.getMessage());
+        }
+    }
+
+    private static void logProgress(
+            DownloadProgress progress,
+            ConcurrentHashMap<DownloadRequest, Integer> lastPrintedPercent
+    ) {
+        String name = String.valueOf(progress.request().destination().getFileName());
+        switch (progress.status()) {
+            case QUEUED -> System.out.println("[QUEUED]    " + name);
+            case RUNNING -> {
+                int percent = progress.percentComplete();
+                if (percent >= 0) {
+                    boolean[] shouldPrint = {false};
+                    lastPrintedPercent.compute(progress.request(), (req, prev) -> {
+                        if (prev == null || percent >= prev + PROGRESS_STEP_PERCENT) {
+                            if (percent > 0) {
+                                shouldPrint[0] = true;
+                                return percent;
+                            }
+                            return 0;
+                        }
+                        return prev;
+                    });
+                    if (shouldPrint[0]) {
+                        System.out.println("[RUNNING]   " + name + " " + percent + "% (" + progress.bytesDownloaded() + "/" + progress.totalBytes() + " bytes)");
+                    }
+                } else if (progress.bytesDownloaded() > 0 && lastPrintedPercent.putIfAbsent(progress.request(), -1) == null) {
+                    System.out.println("[RUNNING]   " + name + " downloading (" + progress.bytesDownloaded() + " bytes so far)");
+                }
+            }
+            case COMPLETED -> System.out.println("[COMPLETED] " + name + " (" + progress.bytesDownloaded() + " bytes)");
+            case FAILED -> {
+                String message = progress.error() != null ? progress.error().getMessage() : "Unknown error";
+                System.err.println("[FAILED]    " + name + " (" + message + ")");
+            }
+            case CANCELLED -> System.err.println("[CANCELLED] " + name);
         }
     }
 }
