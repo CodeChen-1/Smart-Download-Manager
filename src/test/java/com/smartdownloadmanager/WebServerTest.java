@@ -54,6 +54,7 @@ public class WebServerTest {
                 testRootPage(client, apiBase);
                 testValidDownload(client, apiBase, fixtureBase + "/fast.bin", tempDownloadDir, fastData);
                 testCancelAndResume(client, apiBase, fixtureBase + "/slow.bin", tempDownloadDir, slowData);
+                testRedownloadingSameFilePreservesOldTaskProgress(client, apiBase, fixtureBase + "/slow.bin", slowData);
                 testPathTraversalRejected(client, apiBase, fixtureBase + "/fast.bin", tempDownloadDir);
                 testInvalidUrlAndErrors(client, apiBase);
             }
@@ -145,6 +146,42 @@ public class WebServerTest {
         assertTrue(Files.isRegularFile(downloadedFile), "Expected resumed file at " + downloadedFile);
         byte[] actual = Files.readAllBytes(downloadedFile);
         assertTrue(Arrays.equals(expected, actual), "Resumed file bytes mismatch for slow.bin");
+    }
+
+    private static void testRedownloadingSameFilePreservesOldTaskProgress(
+            HttpClient client,
+            String apiBase,
+            String fileUrl,
+            byte[] expected
+    ) throws Exception {
+        String payload = "{\"url\":\"" + fileUrl + "\",\"filename\":\"repeat.bin\"}";
+        HttpResponse<String> firstResp = postJson(client, apiBase + "/api/downloads", payload);
+        assertEquals(202, firstResp.statusCode(), "First repeat.bin POST status");
+        String firstId = extractJsonString(firstResp.body(), "id");
+
+        String firstDone = pollTask(client, apiBase, firstId,
+                task -> "COMPLETED".equals(extractJsonString(task, "status")), 15_000);
+        assertTrue(firstDone != null, "First repeat.bin download did not complete");
+
+        HttpResponse<String> secondResp = postJson(client, apiBase + "/api/downloads", payload);
+        assertEquals(202, secondResp.statusCode(), "Second repeat.bin POST status");
+        String secondId = extractJsonString(secondResp.body(), "id");
+        assertTrue(!firstId.equals(secondId), "Expected distinct task id for second download");
+
+        HttpResponse<String> cancelResp = postJson(client, apiBase + "/api/downloads/" + secondId + "/cancel", "");
+        assertEquals(200, cancelResp.statusCode(), "Cancel second repeat.bin status");
+        String secondCancelled = pollTask(client, apiBase, secondId,
+                task -> "CANCELLED".equals(extractJsonString(task, "status")), 10_000);
+        assertTrue(secondCancelled != null, "Second repeat.bin download did not reach CANCELLED");
+
+        String firstAfter = pollTask(client, apiBase, firstId, task -> true, 2_000);
+        assertTrue(firstAfter != null, "First task disappeared from /api/downloads");
+        assertTrue("COMPLETED".equals(extractJsonString(firstAfter, "status")),
+                "First task status was overwritten: " + firstAfter);
+        assertEquals(100, (int) extractJsonLong(firstAfter, "percent"),
+                "First task percent was overwritten: " + firstAfter);
+        assertTrue(extractJsonLong(firstAfter, "bytesDownloaded") == expected.length,
+                "First task bytesDownloaded was overwritten: " + firstAfter);
     }
 
     private static void testPathTraversalRejected(

@@ -21,8 +21,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class WebServer implements AutoCloseable {
+    private record WebTask(String id, DownloadRequest request, AtomicReference<DownloadProgress> progress) {
+    }
+
     private static final int MAX_BODY_BYTES = 64 * 1024;
     private static final String INDEX_RESOURCE = "/web/index.html";
     private static final String FALLBACK_HTML =
@@ -37,7 +41,7 @@ public class WebServer implements AutoCloseable {
     private final DownloadManager manager;
     private final AtomicLong nextId = new AtomicLong(1);
     private final CopyOnWriteArrayList<String> taskOrder = new CopyOnWriteArrayList<>();
-    private final ConcurrentHashMap<String, DownloadRequest> tasks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, WebTask> tasks = new ConcurrentHashMap<>();
 
     public WebServer(int port, Path downloadDir) throws IOException {
         this(port, downloadDir, RetryPolicy.defaultPolicy(), 3);
@@ -168,15 +172,15 @@ public class WebServer implements AutoCloseable {
         sb.append('[');
         boolean first = true;
         for (String id : taskOrder) {
-            DownloadRequest request = tasks.get(id);
-            if (request == null) {
+            WebTask task = tasks.get(id);
+            if (task == null) {
                 continue;
             }
             if (!first) {
                 sb.append(',');
             }
             first = false;
-            sb.append(taskToJson(id, request));
+            sb.append(taskToJson(task));
         }
         sb.append(']');
         sendJson(exchange, 200, sb.toString());
@@ -233,8 +237,9 @@ public class WebServer implements AutoCloseable {
             return;
         }
 
+        AtomicReference<DownloadProgress> taskProgress = new AtomicReference<>(DownloadProgress.queued(request));
         try {
-            manager.submit(request);
+            manager.submit(request, taskProgress::set);
         } catch (IllegalArgumentException e) {
             String message = e.getMessage() != null ? e.getMessage() : "Invalid download request";
             int status = message.contains("already has an active download") ? 409 : 400;
@@ -246,29 +251,30 @@ public class WebServer implements AutoCloseable {
         }
 
         String id = Long.toString(nextId.getAndIncrement());
-        tasks.put(id, request);
+        WebTask task = new WebTask(id, request, taskProgress);
+        tasks.put(id, task);
         taskOrder.add(id);
-        sendJson(exchange, 202, taskToJson(id, request));
+        sendJson(exchange, 202, taskToJson(task));
     }
 
     private void handleCancel(HttpExchange exchange, String id) throws IOException {
-        DownloadRequest request = tasks.get(id);
-        if (request == null) {
+        WebTask task = tasks.get(id);
+        if (task == null) {
             sendJson(exchange, 404, errorJson("Download not found: " + id));
             return;
         }
-        manager.cancel(request);
-        sendJson(exchange, 200, taskToJson(id, request));
+        manager.cancel(task.request());
+        sendJson(exchange, 200, taskToJson(task));
     }
 
     private void handleResume(HttpExchange exchange, String id) throws IOException {
-        DownloadRequest request = tasks.get(id);
-        if (request == null) {
+        WebTask task = tasks.get(id);
+        if (task == null) {
             sendJson(exchange, 404, errorJson("Download not found: " + id));
             return;
         }
 
-        DownloadProgress progress = manager.getProgress(request);
+        DownloadProgress progress = task.progress().get();
         if (progress == null
                 || (progress.status() != DownloadStatus.CANCELLED && progress.status() != DownloadStatus.FAILED)) {
             sendJson(exchange, 409, errorJson("Only cancelled or failed downloads can be resumed"));
@@ -276,7 +282,7 @@ public class WebServer implements AutoCloseable {
         }
 
         try {
-            manager.submit(request);
+            manager.submit(task.request(), task.progress()::set);
         } catch (IllegalArgumentException e) {
             sendJson(exchange, 409, errorJson(e.getMessage() != null ? e.getMessage() : "Download still active"));
             return;
@@ -285,7 +291,7 @@ public class WebServer implements AutoCloseable {
             return;
         }
 
-        sendJson(exchange, 202, taskToJson(id, request));
+        sendJson(exchange, 202, taskToJson(task));
     }
 
     private Path resolveSafeDestination(URI source, String requestedFilename) {
@@ -330,8 +336,10 @@ public class WebServer implements AutoCloseable {
         }
     }
 
-    private String taskToJson(String id, DownloadRequest request) {
-        DownloadProgress progress = manager.getProgress(request);
+    private String taskToJson(WebTask task) {
+        String id = task.id();
+        DownloadRequest request = task.request();
+        DownloadProgress progress = task.progress().get();
         String status = progress != null ? progress.status().name() : DownloadStatus.QUEUED.name();
         long bytesDownloaded = progress != null ? progress.bytesDownloaded() : 0L;
         long totalBytes = progress != null ? progress.totalBytes() : -1L;
