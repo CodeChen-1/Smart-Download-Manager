@@ -24,7 +24,8 @@ Milestones 1 through 5 are implemented with no third-party dependencies:
 ## Project layout
 
 - `src/main/java/com/smartdownloadmanager/` — application source
-- `src/test/java/com/smartdownloadmanager/` — zero-dependency repeatable tests (`RetryPolicyTest`, `FileDownloaderResumeRetryTest`, `AppCliTest`)
+- `src/main/resources/web/index.html` — self-contained offline Web UI dashboard
+- `src/test/java/com/smartdownloadmanager/` — zero-dependency repeatable tests (`RetryPolicyTest`, `FileDownloaderResumeRetryTest`, `DownloadManagerAsyncTest`, `WebServerTest`, `AppCliTest`)
 - `pom.xml` — Maven build and Java release settings
 
 The project has no third-party dependencies at this stage.
@@ -36,7 +37,7 @@ The project has no third-party dependencies at this stage.
 
 ## Build, run, and test
 
-Compile main sources with `javac` (PowerShell-safe explicit file list):
+Compile main sources with `javac` (PowerShell-safe explicit file list) and copy the Web UI resource:
 
 ```powershell
 javac -d target/classes `
@@ -47,13 +48,22 @@ javac -d target/classes `
   src/main/java/com/smartdownloadmanager/DownloadResult.java `
   src/main/java/com/smartdownloadmanager/DownloadStatus.java `
   src/main/java/com/smartdownloadmanager/FileDownloader.java `
-  src/main/java/com/smartdownloadmanager/RetryPolicy.java
+  src/main/java/com/smartdownloadmanager/RetryPolicy.java `
+  src/main/java/com/smartdownloadmanager/WebServer.java
+New-Item -ItemType Directory -Force -Path target/classes/web | Out-Null
+Copy-Item -Force src/main/resources/web/index.html target/classes/web/index.html
 ```
 
 Or compile with Maven:
 
 ```powershell
 mvn compile
+```
+
+Launch the local offline Web UI:
+
+```powershell
+java -cp target/classes com.smartdownloadmanager.App --ui [--port 8080] [--dir ./downloads] [--retries 3]
 ```
 
 Run the CLI (optionally overriding retry count with leading `--retries <n>`):
@@ -65,6 +75,7 @@ java -cp target/classes com.smartdownloadmanager.App [--retries <n>] <url1> <des
 Examples:
 
 ```powershell
+java -cp target/classes com.smartdownloadmanager.App --ui --port 8080 --dir ./downloads --retries 3
 java -cp target/classes com.smartdownloadmanager.App https://example.com/a.bin a.bin https://example.com/b.bin b.bin
 java -cp target/classes com.smartdownloadmanager.App --retries 0 https://example.com/a.bin a.bin
 ```
@@ -75,8 +86,12 @@ Compile and run all zero-dependency tests:
 javac -cp target/classes -d target/test-classes `
   src/test/java/com/smartdownloadmanager/RetryPolicyTest.java `
   src/test/java/com/smartdownloadmanager/FileDownloaderResumeRetryTest.java `
+  src/test/java/com/smartdownloadmanager/DownloadManagerAsyncTest.java `
+  src/test/java/com/smartdownloadmanager/WebServerTest.java `
   src/test/java/com/smartdownloadmanager/AppCliTest.java
 java -cp "target/classes;target/test-classes" com.smartdownloadmanager.RetryPolicyTest
 java -cp "target/classes;target/test-classes" com.smartdownloadmanager.FileDownloaderResumeRetryTest
+java -cp "target/classes;target/test-classes" com.smartdownloadmanager.DownloadManagerAsyncTest
+java -cp "target/classes;target/test-classes" com.smartdownloadmanager.WebServerTest
 java -cp "target/classes;target/test-classes" com.smartdownloadmanager.AppCliTest
 ```
